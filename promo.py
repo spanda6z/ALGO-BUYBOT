@@ -5,7 +5,7 @@ Paid token promotion for Algo Scope. Run this INSTEAD of algo_modbot.py:
 
 ENV
   PROMO_WALLET   Algorand address that receives payments (required to sell promos)
-  PROMO_PRICES   hours:ALGO pairs, default "24:25,72:60,168:120"
+  PROMO_PRICES   hours:ALGO pairs, default "24:500,72:1200,168:2400"
   PROMO_SLOTS    max live promotions, default 3
   OWNER_ID       your Telegram user id, enables /unpromote <asset_id> in DM
 
