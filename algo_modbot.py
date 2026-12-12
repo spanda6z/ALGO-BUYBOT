@@ -39,6 +39,7 @@ import os
 import re
 import sys
 import time
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,6 +47,9 @@ import urllib.request
 IDX = os.getenv("INDEXER_URL", "https://mainnet-idx.4160.nodely.dev")
 STATE_FILE = os.getenv("STATE_FILE", "modbot_state.json")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+BUY_CHANNEL = os.getenv("BUY_CHANNEL", "@AlgoScopeAlerts").strip()
+CHANNEL_MIN_USD = float(os.getenv("CHANNEL_MIN_USD", "50"))
+LOCK = threading.RLock()
 BRAND = os.getenv("BRAND_NAME", "Algo Scope")
 BRAND_IMAGE = os.getenv("BRAND_IMAGE", "")  # optional logo for the intro: image URL or Telegram file_id
 BOT_USERNAME = ["bot"]  # filled in at startup from getMe
@@ -353,7 +357,11 @@ def on_callback(state, cq):
         tg("answerCallbackQuery", callback_query_id=cq["id"], text="This button isn't for you.", show_alert=True)
         return
     chat = get_chat(state, cid)
-    p = chat["pending"].pop(str(uid), None)
+    p = chat["pending"].get(str(uid))
+    if not p or now() - p.get("t", 0) > cfg_of(chat)["captcha_secs"]:
+        tg("answerCallbackQuery", callback_query_id=cq["id"], text="This verification has expired. Please rejoin and try again.", show_alert=True)
+        return
+    chat["pending"].pop(str(uid), None)
     unmute(cid, uid)
     tg("answerCallbackQuery", callback_query_id=cq["id"], text="Verified ✅")
     mid = (p or {}).get("mid") or cq["message"]["message_id"]
@@ -1197,6 +1205,13 @@ def scan_asset(state, aid):
             text, usd = format_alert(b, meta, c, price, bal)
             if usd >= float(c.get("min_usd", 0)):
                 send_alert(cid, c, aid, text)
+        # The public buy channel receives each detected purchase once, independent
+        # of per-group minimums. st["seen"] is the shared transaction de-duplicator.
+        channel_cfg = {"name": meta["name"], "min_usd": CHANNEL_MIN_USD,
+                       "chart": "", "site": "", "emoji": "🟢", "image": ""}
+        channel_text, channel_usd = format_alert(b, meta, channel_cfg, price, bal)
+        if BUY_CHANNEL and channel_usd >= CHANNEL_MIN_USD:
+            send_alert(BUY_CHANNEL, channel_cfg, aid, channel_text)
     st["round"] = max(t.get("confirmed-round", 0) for t in txns)
 
 
