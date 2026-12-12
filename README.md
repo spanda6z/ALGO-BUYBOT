@@ -6,8 +6,13 @@ Telegram bot for Algorand projects: buy alerts for any ASA + group moderation
 ## Run
 1. Create a bot with @BotFather, then /setprivacy -> Disable
 2. Add it to your group as admin
-3. export TELEGRAM_BOT_TOKEN="..."
-4. python3 algo_modbot.py
+3. Set Railway variables:
+   - TELEGRAM_BOT_TOKEN = your Telegram bot token
+   - BUY_CHANNEL = @AlgoScopeAlerts
+   - CHANNEL_MIN_USD = 50
+   - PROMO_WALLET = your Algorand receiving address (promotion payments)
+   - PROMO_PRICES = 24:500,72:1200,168:2400
+4. Start with the repository Procfile (python promo.py). The bot posts channel alerts for buys worth at least $50.
 
 Test the logic offline: python3 algo_modbot.py --selftest
 
