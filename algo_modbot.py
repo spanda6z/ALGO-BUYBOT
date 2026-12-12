@@ -1157,7 +1157,7 @@ def format_alert(b, meta, cfg, price_usd, holder_bal):
     lines = [
         f"<b>{unit} Buy!</b>",
         f"💵 <b>${spent_usd:,.2f}</b>",
-        f"Spent: {algo:,.4f} ALGO (${spent_usd:,.2f})",
+        f"Spent: ${spent_usd:,.2f} ({algo:,.4f} ALGO)",
         f"Got: {tokens:,.4f} {unit}",
         f'Buyer: <a href="https://allo.info/account/{b["buyer"]}">{buyer_short}</a> · '
         f'<a href="https://allo.info/tx/{b["txid"]}">TX {tx_short}</a>',
@@ -1453,10 +1453,12 @@ def selftest():
     assert C["assets"]["42"]["chart"].startswith("https://dexscreener")
     cb("p|-1|in|img:42"); dm(99, photo=[{"file_id": "small"}, {"file_id": "BIG"}])
     assert C["assets"]["42"]["image"] == "BIG"
-    kbd = alert_kb(C["assets"]["42"], "42")
-    assert kbd["inline_keyboard"][0][0]["url"].startswith("https://dexscreener")
-    assert "asset_out=42" in kbd["inline_keyboard"][0][1]["url"]
-    reset(); send_alert(-1, C["assets"]["42"], "42", "hi")
+    kbd = alert_kb(C["assets"]["42"], "42", "TX42")
+    assert kbd["inline_keyboard"][0][0]["url"] == "https://allo.info/tx/TX42"
+    assert kbd["inline_keyboard"][0][1]["url"].startswith("https://dexscreener")
+    assert "asset_out=42" in kbd["inline_keyboard"][1][0]["url"]
+    assert "start=trending" in kbd["inline_keyboard"][1][1]["url"]
+    reset(); send_alert(-1, C["assets"]["42"], "42", "hi", "TX42")
     assert "sendPhoto" in names()
     cb("p|-1|rm|42"); cb("p|-1|rmyes|42")
     assert "42" not in C["assets"]
