@@ -399,7 +399,6 @@ def target_of(msg, arg):
 def toggle_name(s):
     return s.strip().lower()
 
-
 def handle_command(state, msg):
     text = (msg.get("text") or "").strip()
     parts = text.split(None, 2)
@@ -797,8 +796,7 @@ def on_panel(state, cq):
 
     if name == "in":
         inputs[str(uid)] = {"a": arg, "cid": cid}
-        edit(msg, *prompt_screen(cid, arg))
-        return
+        edit(msg, *prompt_screen(cid, arg))        return
     if name == "tg" and arg in TOGGLES:
         mset[arg] = not cfg[arg]
         name = "mod"
@@ -1094,9 +1092,11 @@ def find_buys(txns, asset_id, pool):
         buyer = outs[0]["asset-transfer-transaction"]["receiver"]
         raw = sum(x["asset-transfer-transaction"]["amount"] for x in outs
                   if x["asset-transfer-transaction"]["receiver"] == buyer)
+        # The ALGO leg may go to another pool/router in a routed swap.
+        # Correlate outgoing ALGO from the buyer across the complete atomic group.
         algo = sum(x["payment-transaction"]["amount"] for x in flat
                    if x.get("tx-type") == "pay" and x.get("sender") == buyer
-                   and x["payment-transaction"].get("receiver") == pool)
+                   and x["payment-transaction"].get("receiver") != buyer)
         if algo > 0:
             buys.append({"txid": members[0]["id"], "buyer": buyer, "token_raw": raw,
                          "algo_micro": algo, "round": members[0].get("confirmed-round", 0)})
@@ -1174,12 +1174,15 @@ def scan_asset(state, aid):
     if not txns:
         return
     meta, price = asset_meta(asset_id), algo_usd()
-    pool_txns, new = {}, []
+    # Fetch the complete round, not only the pool account's transactions.
+    # Routed swaps can pay ALGO to an earlier pool/router while a later pool
+    # sends the tracked ASA to the buyer; an account-filtered query omits that pay.
+    round_txns, new = {}, []
     for pool, rnd in pool_candidates(txns, asset_id):
-        if (pool, rnd) not in pool_txns:
-            pool_txns[(pool, rnd)] = idx_all(f"/v2/accounts/{pool}/transactions", "transactions",
-                                             **{"min-round": rnd, "max-round": rnd})
-        for b in find_buys(pool_txns[(pool, rnd)], asset_id, pool):
+        if rnd not in round_txns:
+            round_txns[rnd] = idx_all("/v2/transactions", "transactions",
+                                      **{"min-round": rnd, "max-round": rnd})
+        for b in find_buys(round_txns[rnd], asset_id, pool):
             if b["txid"] not in st["seen"] and all(b["txid"] != n["txid"] for n in new):
                 b["asset_id"] = asset_id
                 new.append(b)
@@ -1197,8 +1200,7 @@ def scan_asset(state, aid):
 
 
 # ====================================================================== main loop
-def run():
-    if not TOKEN:
+def run():    if not TOKEN:
         sys.exit("Set TELEGRAM_BOT_TOKEN")
     state = load()
     me = tg("getMe")
@@ -1340,6 +1342,15 @@ def selftest():
             {"id": "S2", "group": "H", "confirmed-round": 2, "tx-type": "pay", "sender": pool,
              "payment-transaction": {"amount": 10, "receiver": buyer}}]
     assert len(find_buys(buy, aid, pool)) == 1 and pool_candidates(sell, aid) == set()
+    # Routed buy: buyer pays a different pool/router but receives ASA from this pool.
+    routed = [
+        {"id": "R1", "group": "RG", "confirmed-round": 3, "tx-type": "pay", "sender": buyer,
+         "payment-transaction": {"amount": 25_000_000, "receiver": "ROUTER"}},
+        {"id": "R2", "group": "RG", "confirmed-round": 3, "tx-type": "appl", "sender": buyer,
+         "inner-txns": [{"id": "ri", "tx-type": "axfer", "sender": pool,
+                         "asset-transfer-transaction": {"asset-id": aid, "amount": 2500, "receiver": buyer}}]},
+    ]
+    assert len(find_buys(routed, aid, pool)) == 1
     assert hosts_in("see e.g. this, and hello.zzzz") == set()
     # 12. button dashboard
     BOT_USERNAME[0] = "TestBot"
