@@ -1,1 +1,1 @@
-worker: python algo_modbot.py
+worker: python promo.py
