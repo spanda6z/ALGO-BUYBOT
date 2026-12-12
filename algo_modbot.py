@@ -379,12 +379,8 @@ def sweep_captcha(state):
 
 
 # ====================================================================== commands
-HELP = ("🔭 <b>Algo Scope</b> — buy alerts + moderation\n"
-        "⚙️ Admins: type /settings to open the button panel.\n"
-        "<b>Mod:</b> /warn /unwarn /warns /mute /unmute /ban /unban /kick /del\n"
-        "/settings /toggle /warnlimit /warnaction /allow /unallow /badword /setwelcome /setrules\n"
-        "<b>Buys:</b> /add &lt;asset_id&gt; /remove /list /setchart /setwebsite /setmin /setemoji\n"
-        "Anyone: /rules")
+HELP = (f"<b>{BRAND}</b>\nBuy alerts and community protection for Algorand projects.\n\n"
+        "Admins manage everything from the settings panel. Members: /rules shows the group rules.")
 ADMIN_CMDS = {"/warn", "/unwarn", "/warns", "/mute", "/unmute", "/ban", "/unban", "/kick", "/del",
               "/settings", "/toggle", "/warnlimit", "/warnaction", "/allow", "/unallow", "/badword",
               "/unbadword", "/setwelcome", "/setrules", "/add", "/remove", "/setchart",
@@ -599,13 +595,24 @@ def deep_url(cid):
     return f"https://t.me/{BOT_USERNAME[0]}?start=cfg_{cid}"
 
 
+def group_buttons(cid):
+    """Buttons shown in the group itself. Each one deep-links to the private setup chat."""
+    return kb([U("📈 Track a token", f"https://t.me/{BOT_USERNAME[0]}?start=add_{cid}"),
+               U("⚙️ Bot settings", deep_url(cid))],
+              [U("📖 How it works", f"https://t.me/{BOT_USERNAME[0]}?start=help")])
+
+
 def home_screen():
     text = (f"🔭 <b>{html.escape(BRAND)}</b>\n"
-            "The all-in-one bot for Algorand communities.\n\n"
-            "📈 Live buy alerts for any Algorand token\n"
-            "🛡 Anti-scam, captcha &amp; anti-spam moderation\n"
-            "⚙️ Set everything up with buttons — no commands needed\n\n"
-            "Tap <b>Add to group</b> to get started.")
+            "<i>Buy alerts and community protection for Algorand projects.</i>\n\n"
+            "<b>Buy alerts</b>\n"
+            "Real-time posts for every purchase of your token — amount, value, market cap "
+            "and new or existing holder.\n\n"
+            "<b>Group protection</b>\n"
+            "Captcha verification, anti-scam and anti-spam filters, link control and warnings.\n\n"
+            "<b>Simple setup</b>\n"
+            "Everything is controlled with buttons. No commands required.\n\n"
+            "Add me to your group to begin.")
     return text, kb([U("➕ Add to group", add_url())],
                     [B("⚙️ My groups", "h|groups")],
                     [B("📈 Buy alerts", "h|buyinfo"), B("🛡 Moderation", "h|modinfo")],
@@ -614,16 +621,32 @@ def home_screen():
 
 def info_screen(name):
     texts = {
-        "buyinfo": "📈 <b>Buy alerts</b>\nEvery buy of your token is posted in your group: amount, ALGO and USD "
-                   "value, market cap, new vs existing holder, with Chart / Buy buttons and an optional image.\n\n"
-                   "<b>Set up:</b> Add me to your group → ⚙️ My groups → pick the group → Buy alerts → Add token.",
-        "modinfo": "🛡 <b>Moderation</b>\n• Captcha for every new member\n• Anti-scam (seed-phrase asks, fake support, "
-                   "wallet-connect traps)\n• Link blocking with an allow-list\n• Anti-flood, bad words, forward block\n"
-                   "• Warnings → mute or ban\n\nAll toggles live in ⚙️ My groups → your group → Moderation.",
-        "help": "❓ <b>Help</b>\n1. Tap <b>Add to group</b> and make me admin\n2. Open ⚙️ <b>My groups</b>\n"
-                "3. Configure buy alerts and moderation with the buttons\n\n"
-                "<b>Mods in the group</b> (reply to a user): /warn /mute /ban /kick /del /unwarn /unmute /unban\n"
-                "Anyone: /rules",
+        "buyinfo": "📈 <b>Buy alerts</b>\n\nEvery purchase of your token is posted to your group with the amount, "
+                   "ALGO and USD value, market cap and holder status, plus Chart and Buy buttons and an "
+                   "optional image.\n\n<b>Setup</b>\nAdd the bot to your group → My groups → your group → "
+                   "Buy alerts → Add token.",
+        "modinfo": "🛡 <b>Group protection</b>\n\n"
+                   "• Captcha verification for new members\n"
+                   "• Anti-scam: seed-phrase requests, fake support, wallet-connect traps\n"
+                   "• Link blocking with an allow-list\n"
+                   "• Anti-flood, bad-word filter and forward blocking\n"
+                   "• Warnings that lead to a mute or ban\n\n"
+                   "<b>Setup</b>\nMy groups → your group → Moderation.",
+        "help": "📖 <b>Help &amp; setup</b>\n\n"
+                "<b>Getting started</b>\n"
+                "1. Tap <b>Add to group</b> and promote the bot to admin\n"
+                "2. Open <b>My groups</b> and choose your group\n"
+                "3. Set up buy alerts and protection with the buttons\n\n"
+                "<b>Buy alerts</b>\n"
+                "Add your token's Asset ID and pools are detected automatically. "
+                "Customise the chart link, website, minimum buy, emoji and image.\n\n"
+                "<b>Protection</b>\n"
+                "New members verify with a button. Scams, unwanted links and spam are removed "
+                "automatically, and repeat offenders are muted or banned.\n\n"
+                "<b>Moderator shortcuts</b>\n"
+                "Reply to a message with /warn, /mute, /ban, /kick or /del. "
+                "Reverse with /unwarn, /unmute or /unban.\n\n"
+                "<i>The bot needs permission to delete messages and restrict members.</i>",
     }
     return texts[name], kb([B("⬅️ Back", "h|home")])
 
@@ -884,6 +907,23 @@ def handle_dm(state, msg):
     if cmd == "/start":
         inputs.pop(str(uid), None)
         payload = text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ""
+        if payload == "help":
+            t, k = info_screen("help")
+            say(uid, t, reply_markup=k)
+            return
+        if payload.startswith("add_"):  # "Track a token" button in the group
+            try:
+                cid = int(payload[4:])
+            except ValueError:
+                cid = None
+            if cid is not None and str(cid) in state["chats"] and is_admin(cid, uid):
+                inputs[str(uid)] = {"a": "addtoken", "cid": cid}
+                t, k = prompt_screen(cid, "addtoken")
+                say(uid, f"📈 <b>Track a token</b> · {html.escape(state['chats'][str(cid)].get('title') or '')}\n\n{t}",
+                    reply_markup=k)
+            else:
+                say(uid, "You need to be an admin of that group to do that.")
+            return
         if payload.startswith("cfg_"):
             try:
                 cid = int(payload[4:])
@@ -922,12 +962,13 @@ def on_my_chat_member(state, m):
     c = get_chat(state, chat["id"])
     c["title"] = chat.get("title", "")
     if status == "administrator":
-        say(chat["id"], f"✅ <b>{html.escape(BRAND)}</b> is live and protecting this group.\n"
-                        "Admins: tap below to set up buy alerts and moderation.",
-            reply_markup=kb([U("⚙️ Open settings", deep_url(chat["id"]))]))
+        say(chat["id"], f"🔭 <b>{html.escape(BRAND)}</b> is active in this group.\n\n"
+                        "Group admins can now track a token for buy alerts and configure protection.",
+            reply_markup=group_buttons(chat["id"]))
     elif status == "member":
-        say(chat["id"], f"👋 Thanks for adding <b>{html.escape(BRAND)}</b>! Please promote me to <b>admin</b> "
-                        "(delete messages + restrict users) so I can moderate and post buy alerts.")
+        say(chat["id"], f"🔭 <b>{html.escape(BRAND)}</b> has been added.\n\n"
+                        "To activate it, promote the bot to <b>admin</b> with permission to delete messages "
+                        "and restrict users.")
 
 
 # ====================================================================== update dispatch
@@ -967,6 +1008,9 @@ def handle_update(state, u):
         return
     text = msg.get("text") or ""
     if text.startswith("/") and not edited:
+        if text.split()[0].split("@")[0].lower() in ("/start", "/help"):
+            say(cid, HELP, reply_markup=group_buttons(cid))
+            return
         if text.split()[0].split("@")[0].lower() in ("/settings", "/panel"):
             if sender_is_admin(msg):
                 say(cid, "⚙️ Settings open in a private chat with the bot (admins only).",
@@ -1375,6 +1419,23 @@ def selftest():
     assert "start=cfg_-1" in json.dumps(sent()[0]["reply_markup"])
     reset(); handle_update(state, M(5, "/settings"))
     assert "reply_markup" not in sent()[0]
+    for c in ("/start", "/help@TestBot"):  # group /start shows a clean card, never a command dump
+        reset(); handle_update(state, M(5, c))
+        s = sent()[0]
+        assert "/warn" not in s["text"] and "Algo Scope" in s["text"]
+        assert "start=cfg_-1" in json.dumps(s["reply_markup"]) and "start=help" in json.dumps(s["reply_markup"])
+    reset(); handle_update(state, M(5, "/start"))
+    mk = json.dumps(sent()[0]["reply_markup"], ensure_ascii=False)
+    assert "Track a token" in mk and "Bot settings" in mk and "start=add_-1" in mk
+    dm(99, "/start add_-1")
+    assert state["inputs"]["99"]["a"] == "addtoken" and "Asset ID" in sent()[0]["text"]
+    dm(99, "abc")  # not a number -> friendly error, back to the token list
+    assert "must be a number" in sent()[0]["text"] and "99" not in state["inputs"]
+    dm(5, "/start add_-1")
+    assert "need to be an admin" in sent()[0]["text"] and "5" not in state["inputs"]
+    dm(5, "/start help")
+    assert "Getting started" in sent()[0]["text"]
+    assert "Real-time posts" in home_screen()[0] and "/warn" not in home_screen()[0]
     reset(); handle_update(state, {"update_id": 99, "my_chat_member": {
         "chat": G, "new_chat_member": {"status": "administrator"}}})
     assert "start=cfg_-1" in json.dumps(sent()[0]["reply_markup"])
