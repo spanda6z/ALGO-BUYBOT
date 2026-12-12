@@ -1139,35 +1139,50 @@ def circulating(asset_id, meta):
 
 
 def format_alert(b, meta, cfg, price_usd, holder_bal):
-    d = 10 ** meta["decimals"]
-    tokens, algo = b["token_raw"] / d, b["algo_micro"] / 1e6
-    usd = algo * price_usd
-    mcap = (usd / tokens if tokens else 0) * circulating(b["asset_id"], meta) / d
-    existing = holder_bal > b["token_raw"] * 1.001
-    n = max(1, min(12, int(usd // 25) + 1))
-    e = html.escape
-    lines = [(cfg.get("emoji") or "🟢") * n,
-             "⬆️ Existing holder!" if existing else "🆕 New holder!",
-             f'<a href="https://allo.info/account/{b["buyer"]}">Buyer</a> / '
-             f'<a href="https://allo.info/tx/{b["txid"]}">Tx</a>',
-             f"Amount: {tokens:,.2f} {e(meta['name'])}",
-             f"💸 Value: {algo:,.2f} ALGO", f"💸 Value: ${usd:,.2f} USD",
-             f"💎 Market Cap: ${mcap:,.0f}"]
-    return "\n".join(lines), usd
+    decimals = 10 ** meta["decimals"]
+    tokens = b["token_raw"] / decimals
+    algo = b["algo_micro"] / 1e6
+    spent_usd = algo * price_usd
+    supply_raw = circulating(b["asset_id"], meta)
+    supply = supply_raw / decimals
+    token_price = spent_usd / tokens if tokens else 0
+    market_cap = token_price * supply
+    existing = holder_bal > b["token_raw"]
+    position = (holder_bal / supply_raw * 100) if existing and supply_raw else 0
+    unit = html.escape(meta["name"])
+    buyer_short = b["buyer"][:7] + "..." + b["buyer"][-5:]
+    tx_short = b["txid"][:8] + "..." + b["txid"][-6:]
+    holder_text = (f"Existing holder · {position:.4f}% of supply"
+                   if existing else "🆕 New holder")
+    lines = [
+        f"<b>{unit} Buy!</b>",
+        f"💵 <b>${spent_usd:,.2f}</b>",
+        f"Spent: {algo:,.4f} ALGO (${spent_usd:,.2f})",
+        f"Got: {tokens:,.4f} {unit}",
+        f'Buyer: <a href="https://allo.info/account/{b["buyer"]}">{buyer_short}</a> · '
+        f'<a href="https://allo.info/tx/{b["txid"]}">TX {tx_short}</a>',
+        f"Position: {holder_text}",
+        f"Price: ${token_price:.10f}",
+        f"Market Cap: ${market_cap:,.2f}",
+    ]
+    return "\n".join(lines), spent_usd
 
 
-def alert_kb(c, aid):
-    """Button row under each buy alert."""
+def alert_kb(c, aid, txid=None):
+    """Scan, chart, buy, and trending links under every buy alert."""
     chart = c.get("chart") or f"https://vestige.fi/asset/{aid}"
     buy = f"https://app.tinyman.org/swap?asset_in=0&asset_out={aid}"
-    rows = [[{"text": "📊 Chart", "url": chart}, {"text": "🛒 Buy", "url": buy}]]
+    scan = f"https://allo.info/tx/{txid}" if txid else f"https://allo.info/asset/{aid}"
+    trending = f"https://t.me/{BOT_USERNAME[0]}?start=trending"
+    rows = [[{"text": "🔎 Scan", "url": scan}, {"text": "📊 Chart", "url": chart}],
+            [{"text": "🛒 Buy", "url": buy}, {"text": "🔥 Trending", "url": trending}]]
     if c.get("site"):
         rows.append([{"text": "🌐 Website", "url": c["site"]}])
     return {"inline_keyboard": rows}
 
 
-def send_alert(cid, c, aid, text):
-    kbd = alert_kb(c, aid)
+def send_alert(cid, c, aid, text, txid=None):
+    kbd = alert_kb(c, aid, txid)
     if c.get("image"):
         try:
             tg("sendPhoto", chat_id=cid, photo=c["image"], caption=text, parse_mode="HTML", reply_markup=kbd)
@@ -1204,14 +1219,20 @@ def scan_asset(state, aid):
                 continue
             text, usd = format_alert(b, meta, c, price, bal)
             if usd >= float(c.get("min_usd", 0)):
-                send_alert(cid, c, aid, text)
+                send_alert(cid, c, aid, text, b["txid"])
+        # Maintain rolling 24-hour ALGO buy volume for the Trending list.
+        volume = state.setdefault("buy_volume_24h", {})
+        entries = volume.setdefault(aid, [])
+        entries.append([now(), usd if "usd" in locals() else b["algo_micro"] / 1e6 * price])
+        cutoff = now() - 86400
+        volume[aid] = [item for item in entries if item[0] >= cutoff]
         # The public buy channel receives each detected purchase once, independent
         # of per-group minimums. st["seen"] is the shared transaction de-duplicator.
         channel_cfg = {"name": meta["name"], "min_usd": CHANNEL_MIN_USD,
                        "chart": "", "site": "", "emoji": "🟢", "image": ""}
         channel_text, channel_usd = format_alert(b, meta, channel_cfg, price, bal)
         if BUY_CHANNEL and channel_usd >= CHANNEL_MIN_USD:
-            send_alert(BUY_CHANNEL, channel_cfg, aid, channel_text)
+            send_alert(BUY_CHANNEL, channel_cfg, aid, channel_text, b["txid"])
     st["round"] = max(t.get("confirmed-round", 0) for t in txns)
 
 
