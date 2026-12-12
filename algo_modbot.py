@@ -39,12 +39,17 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 IDX = os.getenv("INDEXER_URL", "https://mainnet-idx.4160.nodely.dev")
 STATE_FILE = os.getenv("STATE_FILE", "modbot_state.json")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+BRAND = os.getenv("BRAND_NAME", "Algo Scope")
+BRAND_IMAGE = os.getenv("BRAND_IMAGE", "")  # optional logo for the intro: image URL or Telegram file_id
+BOT_USERNAME = ["bot"]  # filled in at startup from getMe
+EMOJIS = ["🟢", "🚀", "🔥", "💎", "🦍", "👊"]
 
 # ====================================================================== plumbing
 def now():
@@ -56,10 +61,17 @@ def _http(method, **params):
     for k, v in params.items():
         data[k] = json.dumps(v) if isinstance(v, (dict, list, bool)) else v
     body = urllib.parse.urlencode(data).encode()
-    with urllib.request.urlopen(
-        f"https://api.telegram.org/bot{TOKEN}/{method}", data=body, timeout=35
-    ) as r:
-        return json.load(r).get("result")
+    try:
+        with urllib.request.urlopen(
+            f"https://api.telegram.org/bot{TOKEN}/{method}", data=body, timeout=35
+        ) as r:
+            return json.load(r).get("result")
+    except urllib.error.HTTPError as e:
+        try:
+            desc = json.load(e).get("description", "")
+        except Exception:
+            desc = ""
+        raise RuntimeError(f"{e.code} {desc}") from None
 
 
 _API = _http
@@ -107,11 +119,24 @@ def load():
         return {"offset": 0, "chats": {}, "assets": {}}
 
 
+_save_warned = [False]
+
+
 def save(s):
-    tmp = STATE_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(s, f)
-    os.replace(tmp, STATE_FILE)
+    """Never crash the bot if storage is missing/read-only; just warn once."""
+    try:
+        d = os.path.dirname(STATE_FILE)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        tmp = STATE_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(s, f)
+        os.replace(tmp, STATE_FILE)
+    except OSError as e:
+        if not _save_warned[0]:
+            _save_warned[0] = True
+            print(f"[WARNING] can't save to {STATE_FILE}: {e}. Settings will be lost on restart. "
+                  "Add a persistent volume or unset STATE_FILE.", file=sys.stderr)
 
 
 def get_chat(state, cid):
@@ -354,7 +379,8 @@ def sweep_captcha(state):
 
 
 # ====================================================================== commands
-HELP = ("🤖 <b>Algorand Community Bot</b>\n"
+HELP = ("🔭 <b>Algo Scope</b> — buy alerts + moderation\n"
+        "⚙️ Admins: type /settings to open the button panel.\n"
         "<b>Mod:</b> /warn /unwarn /warns /mute /unmute /ban /unban /kick /del\n"
         "/settings /toggle /warnlimit /warnaction /allow /unallow /badword /setwelcome /setrules\n"
         "<b>Buys:</b> /add &lt;asset_id&gt; /remove /list /setchart /setwebsite /setmin /setemoji\n"
@@ -535,20 +561,394 @@ def handle_command(state, msg):
     return "Saved ✔️"
 
 
+# ====================================================================== button UI (dashboard)
+LABELS = {"captcha": "Captcha for new members", "antilink": "Block links", "antiscam": "Anti-scam",
+          "antiflood": "Anti-flood", "antiforward": "Block forwards", "delete_service": "Clean join/leave msgs"}
+PRESET_MIN = [0, 10, 50, 100, 250, 500]
+PROMPTS = {
+    "dom_add": "Send the domain to allow, e.g. <code>tinyman.org</code>",
+    "bw_add": "Send the word you want blocked.",
+    "welcome": "Send the new welcome message. Use <code>{name}</code> for the member and "
+               "<code>{chat}</code> for the group name.",
+    "rules": "Send the group rules text.",
+    "addtoken": "Send the token's <b>Asset ID</b> (a number, e.g. <code>31566704</code>).",
+    "chart": "Send the chart link (starting with https://).",
+    "site": "Send the website link (starting with https://).",
+    "img": "Send a <b>photo</b> or an image link to show on buy alerts.\nSend <code>remove</code> to clear it.",
+}
+
+
+def B(text, data):
+    return {"text": text, "callback_data": data}
+
+
+def U(text, url):
+    return {"text": text, "url": url}
+
+
+def kb(*rows):
+    return {"inline_keyboard": [list(r) for r in rows if r]}
+
+
+def add_url():
+    return (f"https://t.me/{BOT_USERNAME[0]}?startgroup=true"
+            "&admin=delete_messages+restrict_members+invite_users+pin_messages")
+
+
+def deep_url(cid):
+    return f"https://t.me/{BOT_USERNAME[0]}?start=cfg_{cid}"
+
+
+def home_screen():
+    text = (f"🔭 <b>{html.escape(BRAND)}</b>\n"
+            "The all-in-one bot for Algorand communities.\n\n"
+            "📈 Live buy alerts for any Algorand token\n"
+            "🛡 Anti-scam, captcha &amp; anti-spam moderation\n"
+            "⚙️ Set everything up with buttons — no commands needed\n\n"
+            "Tap <b>Add to group</b> to get started.")
+    return text, kb([U("➕ Add to group", add_url())],
+                    [B("⚙️ My groups", "h|groups")],
+                    [B("📈 Buy alerts", "h|buyinfo"), B("🛡 Moderation", "h|modinfo")],
+                    [B("❓ Help", "h|help")])
+
+
+def info_screen(name):
+    texts = {
+        "buyinfo": "📈 <b>Buy alerts</b>\nEvery buy of your token is posted in your group: amount, ALGO and USD "
+                   "value, market cap, new vs existing holder, with Chart / Buy buttons and an optional image.\n\n"
+                   "<b>Set up:</b> Add me to your group → ⚙️ My groups → pick the group → Buy alerts → Add token.",
+        "modinfo": "🛡 <b>Moderation</b>\n• Captcha for every new member\n• Anti-scam (seed-phrase asks, fake support, "
+                   "wallet-connect traps)\n• Link blocking with an allow-list\n• Anti-flood, bad words, forward block\n"
+                   "• Warnings → mute or ban\n\nAll toggles live in ⚙️ My groups → your group → Moderation.",
+        "help": "❓ <b>Help</b>\n1. Tap <b>Add to group</b> and make me admin\n2. Open ⚙️ <b>My groups</b>\n"
+                "3. Configure buy alerts and moderation with the buttons\n\n"
+                "<b>Mods in the group</b> (reply to a user): /warn /mute /ban /kick /del /unwarn /unmute /unban\n"
+                "Anyone: /rules",
+    }
+    return texts[name], kb([B("⬅️ Back", "h|home")])
+
+
+def groups_screen(state, uid):
+    rows = []
+    for cid, c in state["chats"].items():
+        if len(rows) >= 20:
+            break
+        try:
+            if is_admin(int(cid), uid):
+                rows.append([B("⚙️ " + (c.get("title") or cid)[:30], f"p|{cid}|g")])
+        except ValueError:
+            continue
+    if not rows:
+        return ("You don't manage any groups with me yet.\nAdd me to a group as admin, then come back here.",
+                kb([U("➕ Add to group", add_url())], [B("⬅️ Back", "h|home")]))
+    return "⚙️ <b>Your groups</b>\nPick one to configure:", kb(*rows, [B("⬅️ Back", "h|home")])
+
+
+def screen(state, cid, name, arg=""):
+    """Returns (text, keyboard) for a group settings screen."""
+    chat = get_chat(state, cid)
+    cfg = cfg_of(chat)
+    title = html.escape(chat.get("title") or str(cid))
+    P = lambda s, a="": f"p|{cid}|{s}|{a}" if a else f"p|{cid}|{s}"
+    back = lambda s="g", a="": [B("⬅️ Back", P(s, a))]
+
+    if name == "mod":
+        rows = [[B(("✅ " if cfg[t] else "❌ ") + LABELS[t], P("tg", t))] for t in TOGGLES]
+        rows.append([B("➖", P("wl", "-1")), B(f"⚠️ Warn limit: {cfg['warn_limit']}", P("noop")),
+                     B("➕", P("wl", "1"))])
+        rows.append([B(f"🔨 At limit: {cfg['warn_action'].upper()}", P("wa"))])
+        rows.append([B("🌐 Allowed domains", P("dom")), B("🚫 Bad words", P("bw"))])
+        rows.append(back())
+        return f"🛡 <b>Moderation</b> · {title}\nTap a feature to switch it on or off.", kb(*rows)
+    if name == "dom":
+        lst = ", ".join(cfg["allow"]) or "none"
+        return (f"🌐 <b>Allowed domains</b> · {title}\nLinks are blocked except these:\n<code>{html.escape(lst)}</code>",
+                kb([B("➕ Add domain", P("in", "dom_add")), B("🗑 Clear all", P("clr", "dom"))], back("mod")))
+    if name == "bw":
+        lst = ", ".join(cfg["badwords"]) or "none"
+        return (f"🚫 <b>Bad words</b> · {title}\n<code>{html.escape(lst)}</code>",
+                kb([B("➕ Add word", P("in", "bw_add")), B("🗑 Clear all", P("clr", "bw"))], back("mod")))
+    if name == "buy" or (name == "tok" and arg not in chat["assets"]):
+        rows = [[B(f"💠 {v['name']} ({k})", P("tok", k))] for k, v in chat["assets"].items()]
+        rows += [[B("➕ Add token", P("in", "addtoken"))], back()]
+        msg = "Tap a token to customise its alerts." if chat["assets"] else "No tokens yet — tap <b>Add token</b>."
+        return f"📈 <b>Buy alerts</b> · {title}\n{msg}", kb(*rows)
+    if name == "tok":
+        c = chat["assets"][arg]
+        text = (f"💠 <b>{html.escape(c['name'])}</b> ({arg})\n"
+                f"Chart: {html.escape(c.get('chart') or 'default')}\n"
+                f"Website: {html.escape(c.get('site') or '—')}\n"
+                f"Min buy: ${float(c.get('min_usd', 0)):g}\nEmoji: {c.get('emoji') or '🟢'}\n"
+                f"Image: {'✅ set' if c.get('image') else '—'}")
+        return text, kb(
+            [B("🔗 Chart link", P("in", f"chart:{arg}")), B("🌐 Website", P("in", f"site:{arg}"))],
+            [B(f"💵 Min buy: ${float(c.get('min_usd', 0)):g}", P("min", arg)), B(f"{c.get('emoji') or '🟢'} Emoji", P("emo", arg))],
+            [B("🖼 Alert image", P("in", f"img:{arg}"))],
+            [B("🧪 Preview", P("prev", arg)), B("🗑 Remove", P("rm", arg))],
+            back("buy"))
+    if name == "min":
+        row = [B(f"${v}" if v else "Off", P("setmin", f"{arg}:{v}")) for v in PRESET_MIN]
+        return "💵 <b>Minimum buy</b>\nHide buys smaller than:", kb(row[:3], row[3:], back("tok", arg))
+    if name == "emo":
+        row = [B(e, P("setemo", f"{arg}:{i}")) for i, e in enumerate(EMOJIS)]
+        return "😀 <b>Alert emoji</b>\nPick the emoji used in the header:", kb(row, back("tok", arg))
+    if name == "rm":
+        return (f"🗑 Remove <b>{html.escape(chat['assets'][arg]['name'])}</b> from this group?",
+                kb([B("✅ Yes, remove", P("rmyes", arg)), B("❌ No", P("tok", arg))]))
+    if name == "wr":
+        w = html.escape(html.unescape(cfg["welcome"]))
+        r = html.escape(html.unescape(cfg["rules"])) or "—"
+        return (f"👋 <b>Welcome &amp; rules</b> · {title}\n<b>Welcome:</b> {w}\n<b>Rules:</b> {r}",
+                kb([B("✏️ Welcome message", P("in", "welcome")), B("📜 Rules", P("in", "rules"))],
+                   [B("👀 Preview welcome", P("pw"))], back()))
+    # default: group home
+    return (f"⚙️ <b>{title}</b>\nChoose what to configure:",
+            kb([B("🛡 Moderation", P("mod"))], [B("📈 Buy alerts", P("buy"))],
+               [B("👋 Welcome & rules", P("wr"))], [B("⬅️ My groups", "h|groups")]))
+
+
+def prompt_screen(cid, action):
+    kind, _, aid = action.partition(":")
+    dest = {"dom_add": ("dom", ""), "bw_add": ("bw", ""), "welcome": ("wr", ""), "rules": ("wr", ""),
+            "addtoken": ("buy", ""), "chart": ("tok", aid), "site": ("tok", aid), "img": ("tok", aid)}[kind]
+    data = f"p|{cid}|{dest[0]}" + (f"|{dest[1]}" if dest[1] else "")
+    return PROMPTS[kind], kb([B("❌ Cancel", data)])
+
+
+def edit(msg, text, markup):
+    cid, mid = msg["chat"]["id"], msg["message_id"]
+    try:
+        tg("editMessageText", chat_id=cid, message_id=mid, text=text, parse_mode="HTML",
+           disable_web_page_preview=True, reply_markup=markup)
+    except Exception as e:
+        if "not modified" in str(e):
+            return
+        try:  # e.g. the message is a photo and can't be edited as text
+            tg("deleteMessage", chat_id=cid, message_id=mid)
+        except Exception:
+            pass
+        say(cid, text, reply_markup=markup)
+
+
+def send_home(uid):
+    text, markup = home_screen()
+    if BRAND_IMAGE:
+        try:
+            tg("sendPhoto", chat_id=uid, photo=BRAND_IMAGE, caption=text, parse_mode="HTML", reply_markup=markup)
+            return
+        except Exception as e:
+            print(f"[brand image] {e}", file=sys.stderr)
+    say(uid, text, reply_markup=markup)
+
+
+def on_panel(state, cq):
+    uid, msg, data = cq["from"]["id"], cq["message"], cq["data"]
+    inputs = state.setdefault("inputs", {})
+    parts = data.split("|", 3)
+
+    if parts[0] == "h":  # private-chat menu (no group involved)
+        tg("answerCallbackQuery", callback_query_id=cq["id"])
+        inputs.pop(str(uid), None)
+        s = parts[1]
+        if s in ("buyinfo", "modinfo", "help"):
+            edit(msg, *info_screen(s))
+        elif s == "groups":
+            edit(msg, *groups_screen(state, uid))
+        else:
+            edit(msg, *home_screen())
+        return
+
+    cid, name = int(parts[1]), parts[2]
+    arg = parts[3] if len(parts) > 3 else ""
+    if not is_admin(cid, uid):
+        tg("answerCallbackQuery", callback_query_id=cq["id"], text="Only group admins can do that.", show_alert=True)
+        return
+    tg("answerCallbackQuery", callback_query_id=cq["id"])
+    if name == "noop":
+        return
+    chat = get_chat(state, cid)
+    cfg, mset = cfg_of(chat), chat["mod"]
+    title = html.escape(chat.get("title") or str(cid))
+    aid_part = arg.split(":")[0]
+    inputs.pop(str(uid), None)  # leaving any prompt cancels it
+
+    if name == "in":
+        inputs[str(uid)] = {"a": arg, "cid": cid}
+        edit(msg, *prompt_screen(cid, arg))
+        return
+    if name == "tg" and arg in TOGGLES:
+        mset[arg] = not cfg[arg]
+        name = "mod"
+    elif name == "wl":
+        mset["warn_limit"] = max(1, min(10, cfg["warn_limit"] + int(arg)))
+        name = "mod"
+    elif name == "wa":
+        mset["warn_action"] = "ban" if cfg["warn_action"] == "mute" else "mute"
+        name = "mod"
+    elif name == "clr":
+        mset["allow" if arg == "dom" else "badwords"] = []
+        name = arg
+    elif name == "setmin" and aid_part in chat["assets"]:
+        chat["assets"][aid_part]["min_usd"] = float(arg.split(":")[1])
+        name, arg = "tok", aid_part
+    elif name == "setemo" and aid_part in chat["assets"]:
+        chat["assets"][aid_part]["emoji"] = EMOJIS[int(arg.split(":")[1])]
+        name, arg = "tok", aid_part
+    elif name == "rmyes":
+        chat["assets"].pop(arg, None)
+        name = "buy"
+    elif name == "pw":
+        say(uid, "👀 <b>Welcome preview</b>\n\n" + cfg["welcome"].replace("{name}", "<b>NewMember</b>")
+            .replace("{chat}", title))
+        return
+    elif name == "prev" and arg in chat["assets"]:
+        try:
+            c = chat["assets"][arg]
+            meta = asset_meta(int(arg))
+            b = {"txid": "PREVIEW", "buyer": "PREVIEWADDRESS", "asset_id": int(arg),
+                 "token_raw": int(1000 * 10 ** meta["decimals"]), "algo_micro": 69_000_000, "round": 0}
+            text, _ = format_alert(b, meta, c, algo_usd(), 0)
+            send_alert(uid, c, arg, "🧪 <i>Preview</i>\n" + text)
+        except Exception as e:
+            say(uid, f"Couldn't build a preview right now ({html.escape(str(e))}).")
+        return
+    edit(msg, *screen(state, cid, name, arg))
+
+
+def apply_input(state, uid, msg, inp):
+    """Handle the text/photo a user sent after a prompt. Returns (screen, arg, note) or None."""
+    a, cid = inp["a"], inp["cid"]
+    if not is_admin(cid, uid):
+        return None
+    chat = get_chat(state, cid)
+    mset, cfg = chat["mod"], cfg_of(chat)
+    text = (msg.get("text") or "").strip()
+    kind, _, aid = a.partition(":")
+
+    if kind == "dom_add":
+        d = re.sub(r"^https?://", "", text.lower()).split("/")[0].strip()
+        if not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", d):
+            return "dom", "", "⚠️ That doesn't look like a domain. Try e.g. tinyman.org"
+        mset["allow"] = sorted(set(cfg["allow"]) | {d})
+        return "dom", "", f"✅ Allowed {html.escape(d)}"
+    if kind == "bw_add":
+        w = text.lower().split()[0] if text else ""
+        if not w:
+            return "bw", "", "⚠️ Send one word."
+        mset["badwords"] = sorted(set(cfg["badwords"]) | {w})
+        return "bw", "", "✅ Added"
+    if kind in ("welcome", "rules"):
+        if not text:
+            return "wr", "", "⚠️ Send some text."
+        mset[kind] = html.escape(text)
+        return "wr", "", "✅ Saved"
+    if kind == "addtoken":
+        if not text.isdigit():
+            return "buy", "", "⚠️ The Asset ID must be a number."
+        try:
+            meta = asset_meta(int(text))
+        except Exception:
+            return "buy", "", "⚠️ Couldn't find that asset on Algorand mainnet."
+        chat["assets"][text] = {"name": meta["name"], "min_usd": 0, "chart": "", "site": "",
+                                "emoji": "🟢", "image": ""}
+        if text not in state["assets"]:
+            state["assets"][text] = {"round": get_json(f"{IDX}/health")["round"], "seen": []}
+        return "tok", text, f"✅ Now tracking {html.escape(meta['name'])}"
+    if kind in ("chart", "site", "img"):
+        c = chat["assets"].get(aid)
+        if not c:
+            return "buy", "", "⚠️ That token isn't tracked here any more."
+        if kind == "img":
+            if msg.get("photo"):
+                c["image"] = msg["photo"][-1]["file_id"]
+            elif text.lower() == "remove":
+                c["image"] = ""
+            elif re.match(r"https?://\S+$", text):
+                c["image"] = text
+            else:
+                return "tok", aid, "⚠️ Send a photo, an image link, or the word remove."
+            return "tok", aid, "✅ Alert image updated"
+        if not re.match(r"https?://\S+$", text):
+            return "tok", aid, "⚠️ Send a full link starting with https://"
+        c["chart" if kind == "chart" else "site"] = text
+        return "tok", aid, "✅ Saved"
+    return None
+
+
+def handle_dm(state, msg):
+    uid = msg["from"]["id"]
+    text = (msg.get("text") or "").strip()
+    cmd = text.split()[0].split("@")[0].lower() if text.startswith("/") else ""
+    inputs = state.setdefault("inputs", {})
+
+    if cmd == "/start":
+        inputs.pop(str(uid), None)
+        payload = text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ""
+        if payload.startswith("cfg_"):
+            try:
+                cid = int(payload[4:])
+            except ValueError:
+                cid = None
+            if cid is not None and str(cid) in state["chats"] and is_admin(cid, uid):
+                t, k = screen(state, cid, "g")
+                say(uid, t, reply_markup=k)
+            else:
+                say(uid, "You need to be an admin of that group to configure it.")
+            return
+        send_home(uid)
+        return
+    if cmd == "/help":
+        t, k = info_screen("help")
+        say(uid, t, reply_markup=k)
+        return
+    if cmd == "" and str(uid) in inputs:
+        inp = inputs.pop(str(uid))
+        res = apply_input(state, uid, msg, inp)
+        if not res:
+            say(uid, "That request expired. Open the menu with /start.")
+            return
+        name, arg, note = res
+        t, k = screen(state, inp["cid"], name, arg)
+        say(uid, f"{note}\n\n{t}", reply_markup=k)
+        return
+    send_home(uid)
+
+
+def on_my_chat_member(state, m):
+    chat = m["chat"]
+    if chat["type"] == "private":
+        return
+    status = m["new_chat_member"]["status"]
+    c = get_chat(state, chat["id"])
+    c["title"] = chat.get("title", "")
+    if status == "administrator":
+        say(chat["id"], f"✅ <b>{html.escape(BRAND)}</b> is live and protecting this group.\n"
+                        "Admins: tap below to set up buy alerts and moderation.",
+            reply_markup=kb([U("⚙️ Open settings", deep_url(chat["id"]))]))
+    elif status == "member":
+        say(chat["id"], f"👋 Thanks for adding <b>{html.escape(BRAND)}</b>! Please promote me to <b>admin</b> "
+                        "(delete messages + restrict users) so I can moderate and post buy alerts.")
+
+
 # ====================================================================== update dispatch
 def handle_update(state, u):
+    if "my_chat_member" in u:
+        on_my_chat_member(state, u["my_chat_member"])
+        return
     if "callback_query" in u:
-        on_callback(state, u["callback_query"])
+        cq = u["callback_query"]
+        if (cq.get("data") or "").startswith(("p|", "h|")):
+            on_panel(state, cq)
+        else:
+            on_callback(state, cq)
         return
     msg = u.get("message") or u.get("edited_message")
     if not msg or "chat" not in msg:
         return
     edited = "edited_message" in u
     if msg["chat"]["type"] == "private":
-        if (msg.get("text") or "").startswith("/") and not edited:
-            r = handle_command(state, msg)
-            if r:
-                say(msg["chat"]["id"], r)
+        if not edited and "from" in msg:
+            handle_dm(state, msg)
         return
     cid = msg["chat"]["id"]
     chat = get_chat(state, cid)
@@ -567,6 +967,13 @@ def handle_update(state, u):
         return
     text = msg.get("text") or ""
     if text.startswith("/") and not edited:
+        if text.split()[0].split("@")[0].lower() in ("/settings", "/panel"):
+            if sender_is_admin(msg):
+                say(cid, "⚙️ Settings open in a private chat with the bot (admins only).",
+                    reply_markup=kb([U("⚙️ Open settings", deep_url(cid))]))
+            else:
+                say(cid, "Only group admins can open settings.")
+            return
         r = handle_command(state, msg)
         if r:
             say(cid, r)
@@ -693,14 +1100,28 @@ def format_alert(b, meta, cfg, price_usd, holder_bal):
              f"Amount: {tokens:,.2f} {e(meta['name'])}",
              f"💸 Value: {algo:,.2f} ALGO", f"💸 Value: ${usd:,.2f} USD",
              f"💎 Market Cap: ${mcap:,.0f}"]
-    links = []
-    if cfg.get("chart"):
-        links.append(f'📊 <a href="{e(cfg["chart"])}">Chart</a>')
-    if cfg.get("site"):
-        links.append(f'💻 <a href="{e(cfg["site"])}">Website</a>')
-    if links:
-        lines.append("  ".join(links))
     return "\n".join(lines), usd
+
+
+def alert_kb(c, aid):
+    """Button row under each buy alert."""
+    chart = c.get("chart") or f"https://vestige.fi/asset/{aid}"
+    buy = f"https://app.tinyman.org/swap?asset_in=0&asset_out={aid}"
+    rows = [[{"text": "📊 Chart", "url": chart}, {"text": "🛒 Buy", "url": buy}]]
+    if c.get("site"):
+        rows.append([{"text": "🌐 Website", "url": c["site"]}])
+    return {"inline_keyboard": rows}
+
+
+def send_alert(cid, c, aid, text):
+    kbd = alert_kb(c, aid)
+    if c.get("image"):
+        try:
+            tg("sendPhoto", chat_id=cid, photo=c["image"], caption=text, parse_mode="HTML", reply_markup=kbd)
+            return
+        except Exception as e:
+            print(f"[photo {cid}] {e}", file=sys.stderr)
+    say(cid, text, reply_markup=kbd)
 
 
 def scan_asset(state, aid):
@@ -727,7 +1148,7 @@ def scan_asset(state, aid):
                 continue
             text, usd = format_alert(b, meta, c, price, bal)
             if usd >= float(c.get("min_usd", 0)):
-                say(cid, text)
+                send_alert(cid, c, aid, text)
     st["round"] = max(t.get("confirmed-round", 0) for t in txns)
 
 
@@ -737,11 +1158,20 @@ def run():
         sys.exit("Set TELEGRAM_BOT_TOKEN")
     state = load()
     me = tg("getMe")
+    BOT_USERNAME[0] = me["username"]
+    try:
+        tg("setMyCommands", commands=[{"command": "start", "description": "Open the menu"},
+                                      {"command": "help", "description": "How to use the bot"}])
+        tg("setMyShortDescription", short_description=f"{BRAND}: Algorand buy alerts + group moderation")
+        tg("setMyDescription", description=f"{BRAND} posts live buy alerts for any Algorand token and "
+           "protects your group from scams and spam. Tap START to set it up with buttons.")
+    except Exception as e:
+        print(f"[profile] {e}", file=sys.stderr)
     print(f"@{me['username']} running | {len(state['chats'])} chats | {len(state['assets'])} tokens")
     while True:
         try:
             ups = tg("getUpdates", offset=state["offset"], timeout=3,
-                     allowed_updates=["message", "edited_message", "callback_query"]) or []
+                     allowed_updates=["message", "edited_message", "callback_query", "my_chat_member"]) or []
             for u in ups:
                 state["offset"] = u["update_id"] + 1
                 try:
@@ -867,6 +1297,87 @@ def selftest():
              "payment-transaction": {"amount": 10, "receiver": buyer}}]
     assert len(find_buys(buy, aid, pool)) == 1 and pool_candidates(sell, aid) == set()
     assert hosts_in("see e.g. this, and hello.zzzz") == set()
+    # 12. button dashboard
+    BOT_USERNAME[0] = "TestBot"
+    C = state["chats"]["-1"]
+
+    def dm(uid, text=None, **kw):
+        n[0] += 1
+        d = {"message_id": n[0], "chat": {"id": uid, "type": "private"},
+             "from": {"id": uid, "first_name": "A"}}
+        if text is not None:
+            d["text"] = text
+        d.update(kw)
+        reset()
+        handle_update(state, {"update_id": n[0], "message": d})
+
+    def cb(data, uid=99):
+        reset()
+        handle_update(state, {"callback_query": {
+            "id": "q", "data": data, "from": {"id": uid, "first_name": "x"},
+            "message": {"message_id": 7, "chat": {"id": uid, "type": "private"}}}})
+        return [p for m, p in calls if m == "editMessageText"]
+
+    def sent():
+        return [p for m, p in calls if m == "sendMessage"]
+
+    dm(99, "/start")
+    s = sent()[0]
+    assert "Algo Scope" in s["text"] and "startgroup=true" in json.dumps(s["reply_markup"])
+    e = cb("h|groups")
+    assert "Monko" in json.dumps(e[0]["reply_markup"], ensure_ascii=False)
+    assert "Moderation" in json.dumps(cb("p|-1|g")[0]["reply_markup"], ensure_ascii=False)
+    before = cfg_of(C)["antiscam"]
+    cb("p|-1|tg|antiscam")
+    assert cfg_of(C)["antiscam"] is (not before)
+    e = cb("p|-1|tg|antiscam", uid=5)  # non-admin is refused and nothing changes
+    assert not e and any(m == "answerCallbackQuery" and p.get("show_alert") for m, p in calls)
+    assert cfg_of(C)["antiscam"] is (not before)
+    cb("p|-1|wl|1")
+    assert cfg_of(C)["warn_limit"] == 4
+    cb("p|-1|wa")
+    assert cfg_of(C)["warn_action"] == "ban"
+    # guided input: allowed domain
+    cb("p|-1|in|dom_add")
+    assert "99" in state["inputs"]
+    dm(99, "https://Example.com/path")
+    assert "example.com" in cfg_of(C)["allow"] and "Allowed" in sent()[0]["text"]
+    dm(99, "not a domain")  # no pending input now -> just shows the menu
+    assert "Algo Scope" in sent()[0]["text"]
+    cb("p|-1|in|dom_add"); dm(99, "nodot")
+    assert "doesn't look like a domain" in sent()[0]["text"]
+    # token panel flow
+    C["assets"]["42"] = {"name": "TST", "min_usd": 0, "chart": "", "site": "", "emoji": "🟢", "image": ""}
+    assert "TST" in json.dumps(cb("p|-1|buy")[0]["reply_markup"])
+    cb("p|-1|setmin|42:50")
+    assert C["assets"]["42"]["min_usd"] == 50
+    cb("p|-1|setemo|42:1")
+    assert C["assets"]["42"]["emoji"] == "🚀"
+    cb("p|-1|in|chart:42"); dm(99, "hello")
+    assert C["assets"]["42"]["chart"] == "" and "https://" in sent()[0]["text"]
+    cb("p|-1|in|chart:42"); dm(99, "https://dexscreener.com/algorand/x")
+    assert C["assets"]["42"]["chart"].startswith("https://dexscreener")
+    cb("p|-1|in|img:42"); dm(99, photo=[{"file_id": "small"}, {"file_id": "BIG"}])
+    assert C["assets"]["42"]["image"] == "BIG"
+    kbd = alert_kb(C["assets"]["42"], "42")
+    assert kbd["inline_keyboard"][0][0]["url"].startswith("https://dexscreener")
+    assert "asset_out=42" in kbd["inline_keyboard"][0][1]["url"]
+    reset(); send_alert(-1, C["assets"]["42"], "42", "hi")
+    assert "sendPhoto" in names()
+    cb("p|-1|rm|42"); cb("p|-1|rmyes|42")
+    assert "42" not in C["assets"]
+    # deep link + group /settings + bot added as admin
+    dm(99, "/start cfg_-1")
+    assert "Moderation" in json.dumps(sent()[0]["reply_markup"], ensure_ascii=False)
+    dm(5, "/start cfg_-1")
+    assert "need to be an admin" in sent()[0]["text"]
+    reset(); handle_update(state, M(99, "/settings"))
+    assert "start=cfg_-1" in json.dumps(sent()[0]["reply_markup"])
+    reset(); handle_update(state, M(5, "/settings"))
+    assert "reply_markup" not in sent()[0]
+    reset(); handle_update(state, {"update_id": 99, "my_chat_member": {
+        "chat": G, "new_chat_member": {"status": "administrator"}}})
+    assert "start=cfg_-1" in json.dumps(sent()[0]["reply_markup"])
     print("selftest OK")
 
 
