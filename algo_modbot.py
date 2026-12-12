@@ -1213,6 +1213,7 @@ def scan_asset(state, aid):
     for b in sorted(new, key=lambda x: x["round"]):
         st["seen"] = (st["seen"] + [b["txid"]])[-300:]
         bal = asset_balance(b["buyer"], asset_id)
+        buy_usd = b["algo_micro"] / 1e6 * price
         for cid, chat in state["chats"].items():
             c = chat["assets"].get(aid)
             if not c:
@@ -1223,7 +1224,7 @@ def scan_asset(state, aid):
         # Maintain rolling 24-hour ALGO buy volume for the Trending list.
         volume = state.setdefault("buy_volume_24h", {})
         entries = volume.setdefault(aid, [])
-        entries.append([now(), usd if "usd" in locals() else b["algo_micro"] / 1e6 * price])
+        entries.append([now(), buy_usd])
         cutoff = now() - 86400
         volume[aid] = [item for item in entries if item[0] >= cutoff]
         # The public buy channel receives each detected purchase once, independent
