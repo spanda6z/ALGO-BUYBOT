@@ -796,7 +796,8 @@ def on_panel(state, cq):
 
     if name == "in":
         inputs[str(uid)] = {"a": arg, "cid": cid}
-        edit(msg, *prompt_screen(cid, arg))        return
+        edit(msg, *prompt_screen(cid, arg))
+        return
     if name == "tg" and arg in TOGGLES:
         mset[arg] = not cfg[arg]
         name = "mod"
@@ -1200,7 +1201,8 @@ def scan_asset(state, aid):
 
 
 # ====================================================================== main loop
-def run():    if not TOKEN:
+def run():
+    if not TOKEN:
         sys.exit("Set TELEGRAM_BOT_TOKEN")
     state = load()
     me = tg("getMe")
