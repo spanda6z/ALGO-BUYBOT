@@ -24,7 +24,7 @@ import algo_modbot as bot
 
 WALLET = os.getenv("PROMO_WALLET", "").strip()
 PRICES = {int(h): float(a) for h, a in
-          (p.split(":") for p in os.getenv("PROMO_PRICES", "24:25,72:60,168:120").split(","))}
+          (p.split(":") for p in os.getenv("PROMO_PRICES", "24:500,72:1200,168:2400").split(","))}
 SLOTS = int(os.getenv("PROMO_SLOTS", "3"))
 OWNER = os.getenv("OWNER_ID", "")
 ORDER_TTL = 24 * 3600
@@ -55,8 +55,8 @@ def promote_button():
 
 
 # ---------------------------------------------------------------- buttons
-def alert_kb(c, aid):
-    kbd = _alert_kb(c, aid)
+def alert_kb(c, aid, txid=None):
+    kbd = _alert_kb(c, aid, txid)
     for pid, v in live().items():
         kbd["inline_keyboard"].append([{
             "text": f"⭐ Promoted: {v['name']}",
@@ -135,13 +135,45 @@ def create_order(cq):
                  "confirms. This order expires in 24 hours.")
 
 
+def send_trending(uid, state):
+    promoted = live()
+    volume = state.get("buy_volume_24h", {})
+    rows = []
+    lines = ["🔥 <b>Algo Scope Trending</b>", "", "<b>⭐ Promoted tokens</b>"]
+    for aid, item in sorted(promoted.items(), key=lambda pair: pair[1]["until"], reverse=True):
+        name = html.escape(item.get("name") or f"ASA {aid}")
+        lines.append(f"⭐ <b>{name}</b> · <a href=\"https://app.tinyman.org/swap?asset_in=0&amp;asset_out={aid}\">Buy</a>")
+    if not promoted:
+        lines.append("No active promotions right now.")
+    ranked = []
+    cutoff = bot.now() - 86400
+    for aid, entries in volume.items():
+        total = sum(float(item[1]) for item in entries if item[0] >= cutoff)
+        if total > 0 and aid not in promoted:
+            ranked.append((total, aid))
+    ranked.sort(reverse=True)
+    lines.extend(["", "<b>📈 Top buys · last 24h</b>"])
+    for total, aid in ranked[:10]:
+        try:
+            name = html.escape(bot.asset_meta(int(aid))["name"])
+        except Exception:
+            name = f"ASA {html.escape(str(aid))}"
+        lines.append(f"• <b>{name}</b> · ${total:,.2f} · "
+                     f"<a href=\"https://app.tinyman.org/swap?asset_in=0&amp;asset_out={aid}\">Buy</a>")
+    if not ranked:
+        lines.append("No tracked-token buys recorded in the last 24 hours yet.")
+    bot.say(uid, "\n".join(lines))
+
+ 
 def handle_dm(state, msg):
     uid = msg["from"]["id"]
     text = (msg.get("text") or "").strip()
     parts = text.split()
     cmd = parts[0].split("@")[0].lower() if parts else ""
     inputs = state.setdefault("inputs", {})
-    if cmd == "/promote" or (cmd == "/start" and parts[1:] == ["promote"]):
+    if cmd == "/start" and parts[1:] == ["trending"]:
+        send_trending(uid, state)
+    elif cmd == "/promote" or (cmd == "/start" and parts[1:] == ["promote"]):
         start_promo(state, uid)
     elif cmd == "/unpromote" and OWNER and str(uid) == OWNER and len(parts) == 2:
         removed = data()["active"].pop(parts[1], None)
