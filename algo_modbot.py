@@ -887,7 +887,7 @@ def apply_input(state, uid, msg, inp):
         except Exception:
             return "buy", "", "⚠️ Couldn't find that asset on Algorand mainnet."
         chat["assets"][text] = {"name": meta["name"], "min_usd": 0, "chart": "", "site": "",
-                                "emoji": "🟢", "image": ""}
+                                "twitter": "", "telegram": "", "emoji": "🟢", "image": ""}
         if text not in state["assets"]:
             state["assets"][text] = {"round": get_json(f"{IDX}/health")["round"], "seen": []}
         return "tok", text, f"✅ Now tracking {html.escape(meta['name'])}"
