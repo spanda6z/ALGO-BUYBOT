@@ -53,6 +53,7 @@ LOCK = threading.RLock()
 BRAND = os.getenv("BRAND_NAME", "Algo Scope")
 BRAND_IMAGE = os.getenv("BRAND_IMAGE", "")  # optional logo for the intro: image URL or Telegram file_id
 BOT_USERNAME = ["bot"]  # filled in at startup from getMe
+EMOJIS = ["🟢", "🚀", "🔥", "💎", "🦍", "👊"]
 
 # ====================================================================== plumbing
 def now():
@@ -725,8 +726,8 @@ def screen(state, cid, name, arg=""):
         row = [B(f"${v}" if v else "Off", P("setmin", f"{arg}:{v}")) for v in PRESET_MIN]
         return "💵 <b>Minimum buy</b>\nHide buys smaller than:", kb(row[:3], row[3:], back("tok", arg))
     if name == "emo":
-        return "😀 <b>Alert emoji</b>\nSend your preferred emoji (any emoji is accepted):", kb(
-            [B("✏️ Enter my emoji", P("in", f"emoji:{arg}"))], back("tok", arg))
+        row = [B(e, P("setemo", f"{arg}:{i}")) for i, e in enumerate(EMOJIS)]
+        return "😀 <b>Alert emoji</b>\nPick the emoji used in the header:", kb(row, back("tok", arg))
     if name == "rm":
         return (f"🗑 Remove <b>{html.escape(chat['assets'][arg]['name'])}</b> from this group?",
                 kb([B("✅ Yes, remove", P("rmyes", arg)), B("❌ No", P("tok", arg))]))
@@ -827,6 +828,9 @@ def on_panel(state, cq):
     elif name == "setmin" and aid_part in chat["assets"]:
         chat["assets"][aid_part]["min_usd"] = float(arg.split(":")[1])
         name, arg = "tok", aid_part
+    elif name == "setemo" and aid_part in chat["assets"]:
+        chat["assets"][aid_part]["emoji"] = EMOJIS[int(arg.split(":")[1])]
+        name, arg = "tok", aid_part
     elif name == "rmyes":
         chat["assets"].pop(arg, None)
         name = "buy"
@@ -887,14 +891,6 @@ def apply_input(state, uid, msg, inp):
         if text not in state["assets"]:
             state["assets"][text] = {"round": get_json(f"{IDX}/health")["round"], "seen": []}
         return "tok", text, f"✅ Now tracking {html.escape(meta['name'])}"
-    if kind == "emoji":
-        c = chat["assets"].get(aid)
-        if not c:
-            return "buy", "", "⚠️ That token is no longer tracked here."
-        if not text or any(ch.isspace() for ch in text) or not any(ord(ch) > 127 for ch in text):
-            return "tok", aid, "⚠️ Send one emoji without spaces. Any emoji is accepted."
-        c["emoji"] = text
-        return "tok", aid, "✅ Custom emoji saved"
     if kind in ("chart", "site", "twitter", "telegram", "img"):
         c = chat["assets"].get(aid)
         if not c:
@@ -914,71 +910,6 @@ def apply_input(state, uid, msg, inp):
         c[{"chart": "chart", "site": "site", "twitter": "twitter", "telegram": "telegram"}[kind]] = text
         return "tok", aid, "✅ Saved"
     return None
-
-
-def handle_track_setup(state, uid, msg, inp):
-    """Collect project links and a user-supplied emoji after validating a token."""
-    inputs = state.setdefault("inputs", {})
-    cid, stage = inp["cid"], inp["a"]
-    text = (msg.get("text") or "").strip()
-
-    if stage == "addtoken":
-        if not text.isdigit():
-            inputs[str(uid)] = inp
-            say(uid, "⚠️ The Asset ID must be a number. Send the token Asset ID to continue.")
-            return
-        try:
-            meta = asset_meta(int(text))
-        except Exception:
-            inputs[str(uid)] = inp
-            say(uid, "⚠️ Could not find that asset on Algorand mainnet. Send a valid Asset ID.")
-            return
-        chat = get_chat(state, cid)
-        chat["assets"][text] = {"name": meta["name"], "min_usd": 0, "chart": "", "site": "",
-                                "twitter": "", "telegram": "", "emoji": "", "image": ""}
-        if text not in state["assets"]:
-            state["assets"][text] = {"round": get_json(f"{IDX}/health")["round"], "seen": []}
-        inputs[str(uid)] = {"a": "track_telegram", "cid": cid, "aid": text}
-        say(uid, f"✅ Token <b>{html.escape(meta['name'])}</b> found.\n\n✈️ Send the project Telegram link (or type <code>skip</code>).")
-        return
-
-    aid = inp["aid"]
-    token = get_chat(state, cid)["assets"].get(aid)
-    if not token:
-        say(uid, "That token is no longer tracked. Start again from Track a token.")
-        return
-
-    if stage == "track_emoji":
-        if not text or any(ch.isspace() for ch in text) or not any(ord(ch) > 127 for ch in text):
-            inputs[str(uid)] = inp
-            say(uid, "⚠️ Send one emoji without spaces. Any emoji is accepted.")
-            return
-        token["emoji"] = text
-        t, k = screen(state, cid, "tok", aid)
-        say(uid, f"✅ Now tracking <b>{html.escape(token['name'])}</b>. Your website, Twitter/X, Telegram, and custom emoji have been saved.\n\n{t}",
-            reply_markup=k)
-        return
-
-    fields = {
-        "track_telegram": ("telegram", "✈️ Send the project Telegram link (or type <code>skip</code>).", "track_twitter"),
-        "track_twitter": ("twitter", "𝕏 Send the project Twitter/X link (or type <code>skip</code>).", "track_site"),
-        "track_site": ("site", "🌐 Send the project website link (or type <code>skip</code>).", "track_emoji"),
-    }
-    field, next_prompt, next_stage = fields[stage]
-    if text.lower() == "skip":
-        token[field] = ""
-    elif re.match(r"https?://\S+$", text):
-        token[field] = text
-    else:
-        inputs[str(uid)] = inp
-        label = {"site": "website", "twitter": "Twitter/X", "telegram": "Telegram"}[field]
-        say(uid, f"⚠️ Send a full {label} link starting with https://, or type <code>skip</code>.")
-        return
-    inputs[str(uid)] = {"a": next_stage, "cid": cid, "aid": aid}
-    if next_stage == "track_emoji":
-        say(uid, "😀 Send your preferred emoji for this token. You can send any emoji; there are no preset choices.")
-    else:
-        say(uid, next_prompt)
 
 
 def handle_dm(state, msg):
@@ -1026,9 +957,6 @@ def handle_dm(state, msg):
         return
     if cmd == "" and str(uid) in inputs:
         inp = inputs.pop(str(uid))
-        if inp.get("a") == "addtoken" or inp.get("a", "").startswith("track_"):
-            handle_track_setup(state, uid, msg, inp)
-            return
         res = apply_input(state, uid, msg, inp)
         if not res:
             say(uid, "That request expired. Open the menu with /start.")
