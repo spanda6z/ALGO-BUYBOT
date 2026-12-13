@@ -1252,7 +1252,9 @@ def alert_kb(c, aid, txid=None):
     chart = c.get("chart") or f"https://vestige.fi/asset/{aid}"
     buy = f"https://app.tinyman.org/swap?asset_in=0&asset_out={aid}"
     scan = f"https://allo.info/tx/{txid}" if txid else f"https://allo.info/asset/{aid}"
-    trending = f"https://t.me/{BOT_USERNAME[0]}?start=trending"
+    trending_channel = os.getenv("TRENDING_CHANNEL", "").strip().lstrip("@")
+    trending = (f"https://t.me/{trending_channel}" if trending_channel
+                else f"https://t.me/{BOT_USERNAME[0]}?start=trending")
     rows = [[{"text": "🔎 Scan", "url": scan}, {"text": "📊 Chart", "url": chart}],
             [{"text": "🛒 Buy", "url": buy}, {"text": "🔥 Trending", "url": trending}]]
     for label, field in (("🌐 Website", "site"), ("𝕏 Twitter", "twitter"), ("✈️ Telegram", "telegram")):
