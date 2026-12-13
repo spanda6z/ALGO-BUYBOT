@@ -914,6 +914,71 @@ def apply_input(state, uid, msg, inp):
     return None
 
 
+def handle_track_setup(state, uid, msg, inp):
+    """Collect project links and a user-supplied emoji after validating a token."""
+    inputs = state.setdefault("inputs", {})
+    cid, stage = inp["cid"], inp["a"]
+    text = (msg.get("text") or "").strip()
+
+    if stage == "addtoken":
+        if not text.isdigit():
+            inputs[str(uid)] = inp
+            say(uid, "⚠️ The Asset ID must be a number. Send the token Asset ID to continue.")
+            return
+        try:
+            meta = asset_meta(int(text))
+        except Exception:
+            inputs[str(uid)] = inp
+            say(uid, "⚠️ Could not find that asset on Algorand mainnet. Send a valid Asset ID.")
+            return
+        chat = get_chat(state, cid)
+        chat["assets"][text] = {"name": meta["name"], "min_usd": 0, "chart": "", "site": "",
+                                "twitter": "", "telegram": "", "emoji": "", "image": ""}
+        if text not in state["assets"]:
+            state["assets"][text] = {"round": get_json(f"{IDX}/health")["round"], "seen": []}
+        inputs[str(uid)] = {"a": "track_site", "cid": cid, "aid": text}
+        say(uid, f"✅ Token <b>{html.escape(meta['name'])}</b> found.\n\n🌐 Send the project website link (or type <code>skip</code>).")
+        return
+
+    aid = inp["aid"]
+    token = get_chat(state, cid)["assets"].get(aid)
+    if not token:
+        say(uid, "That token is no longer tracked. Start again from Track a token.")
+        return
+
+    if stage == "track_emoji":
+        if not text or any(ch.isspace() for ch in text) or not any(ord(ch) > 127 for ch in text):
+            inputs[str(uid)] = inp
+            say(uid, "⚠️ Send one emoji without spaces. Any emoji is accepted.")
+            return
+        token["emoji"] = text
+        t, k = screen(state, cid, "tok", aid)
+        say(uid, f"✅ Now tracking <b>{html.escape(token['name'])}</b>. Your website, Twitter/X, Telegram, and custom emoji have been saved.\n\n{t}",
+            reply_markup=k)
+        return
+
+    fields = {
+        "track_site": ("site", "🌐 Send the project website link (or type <code>skip</code>).", "track_twitter"),
+        "track_twitter": ("twitter", "𝕏 Send the project Twitter/X link (or type <code>skip</code>).", "track_telegram"),
+        "track_telegram": ("telegram", "✈️ Send the project Telegram link (or type <code>skip</code>).", "track_emoji"),
+    }
+    field, next_prompt, next_stage = fields[stage]
+    if text.lower() == "skip":
+        token[field] = ""
+    elif re.match(r"https?://\\S+$", text):
+        token[field] = text
+    else:
+        inputs[str(uid)] = inp
+        label = {"site": "website", "twitter": "Twitter/X", "telegram": "Telegram"}[field]
+        say(uid, f"⚠️ Send a full {label} link starting with https://, or type <code>skip</code>.")
+        return
+    inputs[str(uid)] = {"a": next_stage, "cid": cid, "aid": aid}
+    if next_stage == "track_emoji":
+        say(uid, "😀 Send your preferred emoji for this token. You can send any emoji; there are no preset choices.")
+    else:
+        say(uid, next_prompt)
+
+
 def handle_dm(state, msg):
     uid = msg["from"]["id"]
     text = (msg.get("text") or "").strip()
@@ -959,6 +1024,9 @@ def handle_dm(state, msg):
         return
     if cmd == "" and str(uid) in inputs:
         inp = inputs.pop(str(uid))
+        if inp.get("a") == "addtoken" or inp.get("a", "").startswith("track_"):
+            handle_track_setup(state, uid, msg, inp)
+            return
         res = apply_input(state, uid, msg, inp)
         if not res:
             say(uid, "That request expired. Open the menu with /start.")
@@ -1455,8 +1523,8 @@ def selftest():
     assert "TST" in json.dumps(cb("p|-1|buy")[0]["reply_markup"])
     cb("p|-1|setmin|42:50")
     assert C["assets"]["42"]["min_usd"] == 50
-    cb("p|-1|setemo|42:1")
-    assert C["assets"]["42"]["emoji"] == "🚀"
+    cb("p|-1|in|emoji:42"); dm(99, "🧪")
+    assert C["assets"]["42"]["emoji"] == "🧪"
     cb("p|-1|in|chart:42"); dm(99, "hello")
     assert C["assets"]["42"]["chart"] == "" and "https://" in sent()[0]["text"]
     cb("p|-1|in|chart:42"); dm(99, "https://dexscreener.com/algorand/x")
@@ -1491,8 +1559,8 @@ def selftest():
     assert "Track a token" in mk and "Bot settings" in mk and "start=add_-1" in mk
     dm(99, "/start add_-1")
     assert state["inputs"]["99"]["a"] == "addtoken" and "Asset ID" in sent()[0]["text"]
-    dm(99, "abc")  # not a number -> friendly error, back to the token list
-    assert "must be a number" in sent()[0]["text"] and "99" not in state["inputs"]
+    dm(99, "abc")  # invalid Asset ID keeps the Track Token flow active
+    assert "must be a number" in sent()[0]["text"] and state["inputs"]["99"]["a"] == "addtoken"
     dm(5, "/start add_-1")
     assert "need to be an admin" in sent()[0]["text"] and "5" not in state["inputs"]
     dm(5, "/start help")
