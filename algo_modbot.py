@@ -938,8 +938,8 @@ def handle_track_setup(state, uid, msg, inp):
                                 "twitter": "", "telegram": "", "emoji": "", "image": ""}
         if text not in state["assets"]:
             state["assets"][text] = {"round": get_json(f"{IDX}/health")["round"], "seen": []}
-        inputs[str(uid)] = {"a": "track_site", "cid": cid, "aid": text}
-        say(uid, f"✅ Token <b>{html.escape(meta['name'])}</b> found.\n\n🌐 Send the project website link (or type <code>skip</code>).")
+        inputs[str(uid)] = {"a": "track_telegram", "cid": cid, "aid": text}
+        say(uid, f"✅ Token <b>{html.escape(meta['name'])}</b> found.\n\n✈️ Send the project Telegram link (or type <code>skip</code>).")
         return
 
     aid = inp["aid"]
@@ -960,9 +960,9 @@ def handle_track_setup(state, uid, msg, inp):
         return
 
     fields = {
-        "track_site": ("site", "🌐 Send the project website link (or type <code>skip</code>).", "track_twitter"),
-        "track_twitter": ("twitter", "𝕏 Send the project Twitter/X link (or type <code>skip</code>).", "track_telegram"),
-        "track_telegram": ("telegram", "✈️ Send the project Telegram link (or type <code>skip</code>).", "track_emoji"),
+        "track_telegram": ("telegram", "✈️ Send the project Telegram link (or type <code>skip</code>).", "track_twitter"),
+        "track_twitter": ("twitter", "𝕏 Send the project Twitter/X link (or type <code>skip</code>).", "track_site"),
+        "track_site": ("site", "🌐 Send the project website link (or type <code>skip</code>).", "track_emoji"),
     }
     field, next_prompt, next_stage = fields[stage]
     if text.lower() == "skip":
