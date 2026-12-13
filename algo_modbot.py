@@ -576,6 +576,8 @@ PROMPTS = {
     "addtoken": "Send the token's <b>Asset ID</b> (a number, e.g. <code>31566704</code>).",
     "chart": "Send the chart link (starting with https://).",
     "site": "Send the website link (starting with https://).",
+    "twitter": "Send the Twitter/X link (starting with https://).",
+    "telegram": "Send the Telegram link (starting with https://).",
     "img": "Send a <b>photo</b> or an image link to show on buy alerts.\nSend <code>remove</code> to clear it.",
     "emoji": "Send the emoji you want to use for this token. Any emoji is accepted.",
 }
@@ -1232,7 +1234,7 @@ def format_alert(b, meta, cfg, price_usd, holder_bal):
     holder_text = (f"Existing holder · {position:.4f}% of supply"
                    if existing else "🆕 New holder")
     lines = [
-        f"{html.escape(c.get('emoji') or '🟢')} <b>{unit} Buy!</b>",
+        f"{html.escape(cfg.get('emoji') or '🟢')} <b>{unit} Buy!</b>",
         f"💵 <b>${spent_usd:,.2f}</b>",
         f"Spent: ${spent_usd:,.2f} ({algo:,.4f} ALGO)",
         f"Got: {tokens:,.4f} {unit}",
