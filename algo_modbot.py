@@ -53,7 +53,6 @@ LOCK = threading.RLock()
 BRAND = os.getenv("BRAND_NAME", "Algo Scope")
 BRAND_IMAGE = os.getenv("BRAND_IMAGE", "")  # optional logo for the intro: image URL or Telegram file_id
 BOT_USERNAME = ["bot"]  # filled in at startup from getMe
-EMOJIS = ["🟢", "🚀", "🔥", "💎", "🦍", "👊"]
 
 # ====================================================================== plumbing
 def now():
@@ -578,6 +577,7 @@ PROMPTS = {
     "chart": "Send the chart link (starting with https://).",
     "site": "Send the website link (starting with https://).",
     "img": "Send a <b>photo</b> or an image link to show on buy alerts.\nSend <code>remove</code> to clear it.",
+    "emoji": "Send the emoji you want to use for this token. Any emoji is accepted.",
 }
 
 
@@ -708,11 +708,14 @@ def screen(state, cid, name, arg=""):
         text = (f"💠 <b>{html.escape(c['name'])}</b> ({arg})\n"
                 f"Chart: {html.escape(c.get('chart') or 'default')}\n"
                 f"Website: {html.escape(c.get('site') or '—')}\n"
-                f"Min buy: ${float(c.get('min_usd', 0)):g}\nEmoji: {c.get('emoji') or '🟢'}\n"
+                f"Twitter: {html.escape(c.get('twitter') or '—')}\n"
+                f"Telegram: {html.escape(c.get('telegram') or '—')}\n"
+                f"Min buy: ${float(c.get('min_usd', 0)):g}\nEmoji: {html.escape(c.get('emoji') or 'not set')}\n"
                 f"Image: {'✅ set' if c.get('image') else '—'}")
         return text, kb(
             [B("🔗 Chart link", P("in", f"chart:{arg}")), B("🌐 Website", P("in", f"site:{arg}"))],
-            [B(f"💵 Min buy: ${float(c.get('min_usd', 0)):g}", P("min", arg)), B(f"{c.get('emoji') or '🟢'} Emoji", P("emo", arg))],
+            [B("𝕏 Twitter", P("in", f"twitter:{arg}")), B("✈️ Telegram", P("in", f"telegram:{arg}"))],
+            [B(f"💵 Min buy: ${float(c.get('min_usd', 0)):g}", P("min", arg)), B(f"{c.get('emoji') or '😀'} Emoji", P("emo", arg))],
             [B("🖼 Alert image", P("in", f"img:{arg}"))],
             [B("🧪 Preview", P("prev", arg)), B("🗑 Remove", P("rm", arg))],
             back("buy"))
@@ -720,8 +723,8 @@ def screen(state, cid, name, arg=""):
         row = [B(f"${v}" if v else "Off", P("setmin", f"{arg}:{v}")) for v in PRESET_MIN]
         return "💵 <b>Minimum buy</b>\nHide buys smaller than:", kb(row[:3], row[3:], back("tok", arg))
     if name == "emo":
-        row = [B(e, P("setemo", f"{arg}:{i}")) for i, e in enumerate(EMOJIS)]
-        return "😀 <b>Alert emoji</b>\nPick the emoji used in the header:", kb(row, back("tok", arg))
+        return "😀 <b>Alert emoji</b>\nSend your preferred emoji (any emoji is accepted):", kb(
+            [B("✏️ Enter my emoji", P("in", f"emoji:{arg}"))], back("tok", arg))
     if name == "rm":
         return (f"🗑 Remove <b>{html.escape(chat['assets'][arg]['name'])}</b> from this group?",
                 kb([B("✅ Yes, remove", P("rmyes", arg)), B("❌ No", P("tok", arg))]))
@@ -740,7 +743,8 @@ def screen(state, cid, name, arg=""):
 def prompt_screen(cid, action):
     kind, _, aid = action.partition(":")
     dest = {"dom_add": ("dom", ""), "bw_add": ("bw", ""), "welcome": ("wr", ""), "rules": ("wr", ""),
-            "addtoken": ("buy", ""), "chart": ("tok", aid), "site": ("tok", aid), "img": ("tok", aid)}[kind]
+            "addtoken": ("buy", ""), "chart": ("tok", aid), "site": ("tok", aid), "img": ("tok", aid),
+            "emoji": ("tok", aid), "twitter": ("tok", aid), "telegram": ("tok", aid)}[kind]
     data = f"p|{cid}|{dest[0]}" + (f"|{dest[1]}" if dest[1] else "")
     return PROMPTS[kind], kb([B("❌ Cancel", data)])
 
@@ -821,9 +825,6 @@ def on_panel(state, cq):
     elif name == "setmin" and aid_part in chat["assets"]:
         chat["assets"][aid_part]["min_usd"] = float(arg.split(":")[1])
         name, arg = "tok", aid_part
-    elif name == "setemo" and aid_part in chat["assets"]:
-        chat["assets"][aid_part]["emoji"] = EMOJIS[int(arg.split(":")[1])]
-        name, arg = "tok", aid_part
     elif name == "rmyes":
         chat["assets"].pop(arg, None)
         name = "buy"
@@ -884,7 +885,15 @@ def apply_input(state, uid, msg, inp):
         if text not in state["assets"]:
             state["assets"][text] = {"round": get_json(f"{IDX}/health")["round"], "seen": []}
         return "tok", text, f"✅ Now tracking {html.escape(meta['name'])}"
-    if kind in ("chart", "site", "img"):
+    if kind == "emoji":
+        c = chat["assets"].get(aid)
+        if not c:
+            return "buy", "", "⚠️ That token is no longer tracked here."
+        if not text or any(ch.isspace() for ch in text) or not any(ord(ch) > 127 for ch in text):
+            return "tok", aid, "⚠️ Send one emoji without spaces. Any emoji is accepted."
+        c["emoji"] = text
+        return "tok", aid, "✅ Custom emoji saved"
+    if kind in ("chart", "site", "twitter", "telegram", "img"):
         c = chat["assets"].get(aid)
         if not c:
             return "buy", "", "⚠️ That token isn't tracked here any more."
@@ -900,7 +909,7 @@ def apply_input(state, uid, msg, inp):
             return "tok", aid, "✅ Alert image updated"
         if not re.match(r"https?://\S+$", text):
             return "tok", aid, "⚠️ Send a full link starting with https://"
-        c["chart" if kind == "chart" else "site"] = text
+        c[{"chart": "chart", "site": "site", "twitter": "twitter", "telegram": "telegram"}[kind]] = text
         return "tok", aid, "✅ Saved"
     return None
 
@@ -1155,7 +1164,7 @@ def format_alert(b, meta, cfg, price_usd, holder_bal):
     holder_text = (f"Existing holder · {position:.4f}% of supply"
                    if existing else "🆕 New holder")
     lines = [
-        f"<b>{unit} Buy!</b>",
+        f"{html.escape(c.get('emoji') or '🟢')} <b>{unit} Buy!</b>",
         f"💵 <b>${spent_usd:,.2f}</b>",
         f"Spent: ${spent_usd:,.2f} ({algo:,.4f} ALGO)",
         f"Got: {tokens:,.4f} {unit}",
@@ -1176,8 +1185,9 @@ def alert_kb(c, aid, txid=None):
     trending = f"https://t.me/{BOT_USERNAME[0]}?start=trending"
     rows = [[{"text": "🔎 Scan", "url": scan}, {"text": "📊 Chart", "url": chart}],
             [{"text": "🛒 Buy", "url": buy}, {"text": "🔥 Trending", "url": trending}]]
-    if c.get("site"):
-        rows.append([{"text": "🌐 Website", "url": c["site"]}])
+    for label, field in (("🌐 Website", "site"), ("𝕏 Twitter", "twitter"), ("✈️ Telegram", "telegram")):
+        if c.get(field):
+            rows.append([{"text": label, "url": c[field]}])
     return {"inline_keyboard": rows}
 
 
