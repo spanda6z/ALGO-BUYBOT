@@ -1450,12 +1450,18 @@ def selftest():
     cb("p|-1|in|dom_add"); dm(99, "nodot")
     assert "doesn't look like a domain" in sent()[0]["text"]
     # token panel flow
-    C["assets"]["42"] = {"name": "TST", "min_usd": 0, "chart": "", "site": "", "emoji": "🟢", "image": ""}
+    C["assets"]["42"] = {"name": "TST", "min_usd": 0, "chart": "", "site": "", "twitter": "", "telegram": "", "emoji": "🟢", "image": ""}
     assert "TST" in json.dumps(cb("p|-1|buy")[0]["reply_markup"])
     cb("p|-1|setmin|42:50")
     assert C["assets"]["42"]["min_usd"] == 50
-    cb("p|-1|in|emoji:42"); dm(99, "🧪")
-    assert C["assets"]["42"]["emoji"] == "🧪"
+    emo = cb("p|-1|emo|42")
+    assert "🚀" in json.dumps(emo[0]["reply_markup"], ensure_ascii=False)
+    cb("p|-1|setemo|42:1")
+    assert C["assets"]["42"]["emoji"] == "🚀"
+    cb("p|-1|in|twitter:42"); dm(99, "https://x.com/example")
+    assert C["assets"]["42"]["twitter"] == "https://x.com/example"
+    cb("p|-1|in|telegram:42"); dm(99, "https://t.me/example")
+    assert C["assets"]["42"]["telegram"] == "https://t.me/example"
     cb("p|-1|in|chart:42"); dm(99, "hello")
     assert C["assets"]["42"]["chart"] == "" and "https://" in sent()[0]["text"]
     cb("p|-1|in|chart:42"); dm(99, "https://dexscreener.com/algorand/x")
@@ -1466,7 +1472,7 @@ def selftest():
     assert kbd["inline_keyboard"][0][0]["url"] == "https://allo.info/tx/TX42"
     assert kbd["inline_keyboard"][0][1]["url"].startswith("https://dexscreener")
     assert "asset_out=42" in kbd["inline_keyboard"][1][0]["url"]
-    assert "start=trending" in kbd["inline_keyboard"][1][1]["url"]
+    assert kbd["inline_keyboard"][1][1]["url"] == "https://t.me/AlgoScopeAlerts"
     reset(); send_alert(-1, C["assets"]["42"], "42", "hi", "TX42")
     assert "sendPhoto" in names()
     cb("p|-1|rm|42"); cb("p|-1|rmyes|42")
@@ -1490,8 +1496,8 @@ def selftest():
     assert "Track a token" in mk and "Bot settings" in mk and "start=add_-1" in mk
     dm(99, "/start add_-1")
     assert state["inputs"]["99"]["a"] == "addtoken" and "Asset ID" in sent()[0]["text"]
-    dm(99, "abc")  # invalid Asset ID keeps the Track Token flow active
-    assert "must be a number" in sent()[0]["text"] and state["inputs"]["99"]["a"] == "addtoken"
+    dm(99, "abc")  # invalid Asset ID returns to the existing token setup screen
+    assert "must be a number" in sent()[0]["text"] and "99" not in state["inputs"]
     dm(5, "/start add_-1")
     assert "need to be an admin" in sent()[0]["text"] and "5" not in state["inputs"]
     dm(5, "/start help")
