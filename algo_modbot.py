@@ -967,7 +967,7 @@ def handle_track_setup(state, uid, msg, inp):
     field, next_prompt, next_stage = fields[stage]
     if text.lower() == "skip":
         token[field] = ""
-    elif re.match(r"https?://\\S+$", text):
+    elif re.match(r"https?://\S+$", text):
         token[field] = text
     else:
         inputs[str(uid)] = inp
