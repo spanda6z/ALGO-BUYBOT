@@ -9,6 +9,7 @@ Telegram bot for Algorand projects: buy alerts for any ASA + group moderation
 3. Set Railway variables:
    - TELEGRAM_BOT_TOKEN = your Telegram bot token
    - BUY_CHANNEL = @AlgoScopeAlerts
+   - TRENDING_CHANNEL = your trending channel username (without @)
    - CHANNEL_MIN_USD = 50
    - PROMO_WALLET = your Algorand receiving address (promotion payments)
    - PROMO_PRICES = 24:500,72:1200,168:2400
